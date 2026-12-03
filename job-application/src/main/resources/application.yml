@@ -1,0 +1,37 @@
+xmy:
+  service:
+    abbr: JOB
+  job:
+    python:
+      # Python 可执行命令
+      command: python
+      # 单次脚本执行超时（秒）
+      timeout-seconds: 30
+
+server:
+  port: 8090
+
+spring:
+  application:
+    name: job-service
+  cloud:
+    nacos:
+      discovery:
+        server-addr: 192.168.31.58:8848
+        namespace: dev
+        username: job-service
+        password: ${NACOS_PASSWORD}
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:3306/job_service?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: ${MYSQL_USER_NAME}
+    password: ${MYSQL_PASSWORD}
+  quartz:
+    job-store-type: jdbc
+    jdbc:
+      initialize-schema: never
+    properties:
+      org.quartz.scheduler.instanceName: job-scheduler
+      org.quartz.scheduler.instanceId: AUTO
+      org.quartz.jobStore.isClustered: true
+      org.quartz.jobStore.clusterCheckinInterval: 10000
+      org.quartz.threadPool.threadCount: 10
