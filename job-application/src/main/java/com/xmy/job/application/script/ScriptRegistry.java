@@ -1,7 +1,7 @@
 package com.xmy.job.application.script;
 
 import com.xmy.framework.common.exception.BizException;
-import com.xmy.job.application.code.JobErrorCode;
+import com.xmy.job.core.code.JobErrorCode;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

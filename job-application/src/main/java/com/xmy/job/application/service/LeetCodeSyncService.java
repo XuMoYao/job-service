@@ -1,12 +1,11 @@
 package com.xmy.job.application.service;
 
 import com.xmy.framework.common.exception.BizException;
-import com.xmy.job.application.code.JobErrorCode;
+import com.xmy.job.core.code.JobErrorCode;
 import com.xmy.job.application.dto.LeetCodeSubmission;
 import com.xmy.job.application.script.ScriptExecutor;
 import com.xmy.job.application.script.ScriptResult;
 import com.xmy.notify.api.client.NotifyClient;
-import com.xmy.notify.api.dto.EmailMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
