@@ -24,7 +24,7 @@ public class HttpClientConfig {
     public WebClient webClient(@LoadBalanced WebClient.Builder builder) {
         HttpClient httpClient = HttpClient.create()
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 3000)
-                .responseTimeout(Duration.ofSeconds(10));
+                .responseTimeout(Duration.ofSeconds(35));
 
         return builder
                 .clientConnector(new ReactorClientHttpConnector(httpClient))

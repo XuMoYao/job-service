@@ -4,6 +4,7 @@ import com.xmy.framework.common.model.Response;
 import com.xmy.job.application.dto.CronTimerRequest;
 import com.xmy.job.application.dto.OnceTimerRequest;
 import com.xmy.job.core.service.JobSchedulerService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -28,7 +29,7 @@ public class TimerController {
 
     /** 新增 cron 周期任务 */
     @PostMapping("/cron")
-    public Response<Void> createCron(@RequestBody CronTimerRequest request) {
+    public Response<Void> createCron(@Valid @RequestBody CronTimerRequest request) {
         jobSchedulerService.addCronJob(request.getJobName(), request.getGroup(),
                 request.getCron(), request.getParams());
         return Response.success();
@@ -36,7 +37,7 @@ public class TimerController {
 
     /** 新增一次性任务 */
     @PostMapping("/once")
-    public Response<Void> createOnce(@RequestBody OnceTimerRequest request) {
+    public Response<Void> createOnce(@Valid @RequestBody OnceTimerRequest request) {
         Date fireTime = Date.from(request.getFireTime()
                 .atZone(ZoneId.systemDefault()).toInstant());
         jobSchedulerService.addOnceJob(request.getJobName(), request.getGroup(),

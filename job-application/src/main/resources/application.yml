@@ -12,6 +12,8 @@ server:
   port: 8090
 
 spring:
+  application:
+    name: job-service
   cloud:
     nacos:
       server-addr: 192.168.31.58:8848
