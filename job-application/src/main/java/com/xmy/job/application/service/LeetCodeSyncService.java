@@ -5,16 +5,21 @@ import com.xmy.job.core.code.JobErrorCode;
 import com.xmy.job.application.dto.LeetCodeSubmission;
 import com.xmy.job.application.script.ScriptExecutor;
 import com.xmy.job.application.script.ScriptResult;
+import com.xmy.job.core.tools.UnixTimeUtils;
 import com.xmy.notify.api.client.NotifyClient;
+import com.xmy.notify.api.dto.EmailMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Timer;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -46,7 +51,7 @@ public class LeetCodeSyncService {
      *
      * @return 本次新入库的提交列表（已按 submissionId 去重）
      */
-    public List<LeetCodeSubmission> syncRecentAc(String userSlug) {
+    public void sendWarnMessage(String userSlug) {
         if (userSlug == null || !SLUG_PATTERN.matcher(userSlug).matches()) {
             throw new BizException(JobErrorCode.SCRIPT_INVALID_PARAM, "非法的 userSlug: " + userSlug);
         }
@@ -59,18 +64,19 @@ public class LeetCodeSyncService {
         }
 
         List<LeetCodeSubmission> submissions = parse(result.data());
-
-        // 去重 + 入库：仅保留此前未见过的 submissionId
-        List<LeetCodeSubmission> newlySaved = new ArrayList<>();
-        for (LeetCodeSubmission sub : submissions) {
-            if (sub.getSubmissionId() != null
-                    && store.putIfAbsent(sub.getSubmissionId(), sub) == null) {
-                newlySaved.add(sub);
-            }
+        // 取出最新一条，判断时间是不是今天
+        LeetCodeSubmission lastSubmission = submissions.getFirst();
+        LocalDateTime submissionTime = UnixTimeUtils.fromSeconds(lastSubmission.getSubmitTime(), UnixTimeUtils.ZONE_SHANGHAI);
+        if (submissionTime.isAfter(LocalDateTime.now())) {
+            return;
         }
-        log.info("leetcode 同步完成: userSlug={}, 解析 {} 条, 新入库 {} 条",
-                userSlug, submissions.size(), newlySaved.size());
-        return newlySaved;
+
+        EmailMessage message = new EmailMessage();
+        message.setToAddress("2429286356@qq.com");
+        message.setSubject("LeetCode 刷题提醒");
+        message.setHtmlBody("距离上一次力扣提交，已经过去 " + Duration.between(submissionTime, LocalDateTime.now()).toDays() + "天");
+        message.setFromAlias("徐墨耀  ");
+        notifyClient.sendEmail(message);
     }
 
     /** 查看已入库的全部提交 */
