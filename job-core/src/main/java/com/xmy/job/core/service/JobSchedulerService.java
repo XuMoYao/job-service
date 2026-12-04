@@ -16,7 +16,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class JobSchedulerService {
 
-    private final Scheduler scheduler;   // Spring Boot 自动注入
+    private final Scheduler scheduler;
 
     /**
      * 创建 cron 周期任务

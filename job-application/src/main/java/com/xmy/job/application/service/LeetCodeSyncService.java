@@ -1,10 +1,12 @@
 package com.xmy.job.application.service;
 
 import com.xmy.framework.common.exception.BizException;
+import com.xmy.job.application.dto.leetcode.User;
 import com.xmy.job.core.code.JobErrorCode;
-import com.xmy.job.application.dto.LeetCodeSubmission;
+import com.xmy.job.application.dto.leetcode.LeetCodeSubmission;
 import com.xmy.job.application.script.ScriptExecutor;
 import com.xmy.job.application.script.ScriptResult;
+import com.xmy.job.core.service.DynamicConfigReader;
 import com.xmy.job.core.tools.UnixTimeUtils;
 import com.xmy.notify.api.client.NotifyClient;
 import com.xmy.notify.api.dto.EmailMessage;
@@ -19,7 +21,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Timer;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -46,42 +47,43 @@ public class LeetCodeSyncService {
 
     private final NotifyClient notifyClient;
 
+    private final DynamicConfigReader dynamicConfigReader;
+
     /**
      * 同步某用户的最近 AC 提交。
      *
      * @return 本次新入库的提交列表（已按 submissionId 去重）
      */
-    public void sendWarnMessage(String userSlug) {
-        if (userSlug == null || !SLUG_PATTERN.matcher(userSlug).matches()) {
-            throw new BizException(JobErrorCode.SCRIPT_INVALID_PARAM, "非法的 userSlug: " + userSlug);
+    public void sendWarnMessage() {
+        List<User> userList = dynamicConfigReader.getObjectList("leetcode.recipients.users", User.class);
+        for (User user : userList) {
+            String userSlug = user.getName();
+            if (userSlug == null || !SLUG_PATTERN.matcher(userSlug).matches()) {
+                throw new BizException(JobErrorCode.SCRIPT_INVALID_PARAM, "非法的 userSlug: " + userSlug);
+            }
+
+            ScriptResult<String> result = scriptExecutor.run(SCRIPT_NAME, userSlug);
+            if (!result.isSuccess()) {
+                log.warn("leetcode 脚本执行失败: userSlug={}, code={}, message={}",
+                        userSlug, result.code(), result.message());
+                throw new BizException(mapErrorCode(result.code()), result.message());
+            }
+
+            List<LeetCodeSubmission> submissions = parse(result.data());
+            // 取出最新一条，判断时间是不是今天
+            LeetCodeSubmission lastSubmission = submissions.getFirst();
+            LocalDateTime submissionTime = UnixTimeUtils.fromSeconds(lastSubmission.getSubmitTime(), UnixTimeUtils.ZONE_SHANGHAI);
+            if (submissionTime.isAfter(LocalDateTime.now())) {
+                continue;
+            }
+
+            EmailMessage message = new EmailMessage();
+            message.setToAddress(user.getEmail());
+            message.setSubject("LeetCode 刷题提醒");
+            message.setHtmlBody("距离上一次力扣提交，已经过去 " + Duration.between(submissionTime, LocalDateTime.now()).toDays() + "天");
+            message.setFromAlias("徐墨耀");
+            notifyClient.sendEmail(message);
         }
-
-        ScriptResult<String> result = scriptExecutor.run(SCRIPT_NAME, userSlug);
-        if (!result.isSuccess()) {
-            log.warn("leetcode 脚本执行失败: userSlug={}, code={}, message={}",
-                    userSlug, result.code(), result.message());
-            throw new BizException(mapErrorCode(result.code()), result.message());
-        }
-
-        List<LeetCodeSubmission> submissions = parse(result.data());
-        // 取出最新一条，判断时间是不是今天
-        LeetCodeSubmission lastSubmission = submissions.getFirst();
-        LocalDateTime submissionTime = UnixTimeUtils.fromSeconds(lastSubmission.getSubmitTime(), UnixTimeUtils.ZONE_SHANGHAI);
-        if (submissionTime.isAfter(LocalDateTime.now())) {
-            return;
-        }
-
-        EmailMessage message = new EmailMessage();
-        message.setToAddress("2429286356@qq.com");
-        message.setSubject("LeetCode 刷题提醒");
-        message.setHtmlBody("距离上一次力扣提交，已经过去 " + Duration.between(submissionTime, LocalDateTime.now()).toDays() + "天");
-        message.setFromAlias("徐墨耀  ");
-        notifyClient.sendEmail(message);
-    }
-
-    /** 查看已入库的全部提交 */
-    public List<LeetCodeSubmission> listAll() {
-        return List.copyOf(store.values());
     }
 
     private List<LeetCodeSubmission> parse(String stdout) {

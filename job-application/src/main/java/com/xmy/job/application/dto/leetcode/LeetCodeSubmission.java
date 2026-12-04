@@ -1,4 +1,4 @@
-package com.xmy.job.application.dto;
+package com.xmy.job.application.dto.leetcode;
 
 import lombok.Data;
 

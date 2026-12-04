@@ -12,15 +12,19 @@ server:
   port: 8090
 
 spring:
-  application:
-    name: job-service
   cloud:
     nacos:
+      server-addr: 192.168.31.58:8848
+      username: job-service
+      password: ${NACOS_PASSWORD}
       discovery:
-        server-addr: 192.168.31.58:8848
         namespace: dev
-        username: job-service
-        password: ${NACOS_PASSWORD}
+      config:
+        namespace: dev
+        group: DEFAULT_GROUP
+  config:
+    import:
+      - optional:nacos:job-service.yml
   datasource:
     url: jdbc:mysql://${MYSQL_HOST:localhost}:3306/job_service?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
     username: ${MYSQL_USER_NAME}
