@@ -6,5 +6,6 @@ standardPipeline(
         appPort: '8090',
         nacosIp: '192.168.31.58',
         envFile: '/data/config/job-service/.env',
-        appModule: 'job-application'
+        appModule: 'job-application',
+        withPython: true
 )
