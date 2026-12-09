@@ -1,205 +1,236 @@
 package com.xmy.job.core.service;
 
-import com.baomidou.mybatisplus.core.toolkit.Wrappers;
-import com.xmy.framework.common.model.Response;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.xmy.framework.common.code.CommonErrorCode;
+import com.xmy.framework.common.config.DynamicConfigReader;
+import com.xmy.framework.common.exception.BizException;
+import com.xmy.job.core.code.BirthdayConstants;
 import com.xmy.job.core.entity.TBirthday;
 import com.xmy.job.core.mapper.BirthdayMapper;
 import com.xmy.job.core.tools.SolarBirthdayCalculator;
 import com.xmy.notify.api.client.NotifyClient;
 import com.xmy.notify.api.dto.EmailMessage;
-import com.xmy.notify.api.dto.SendResult;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 import org.springframework.web.util.HtmlUtils;
 
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Function;
 
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class BirthdayService {
-    /**
-     * 生日类型：农历
-     */
-    private static final String TYPE_LUNAR = "L";
+    private static final int BATCH_SIZE = 500;
 
-    private static final String[] LUNAR_MONTHS = {"", "正月", "二月", "三月", "四月", "五月", "六月",
-            "七月", "八月", "九月", "十月", "冬月", "腊月"};
+    private static final String TO_ADDRESS_KEY = "birthday.push.to-address";
 
-    private static final String[] LUNAR_DAYS = {"",
-            "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
-            "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
-            "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十"};
+    private static final String FROM_ALIAS = "Momo生日助手";
 
-    private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy年M月d日");
+    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy年M月d日");
+
+    private static final DateTimeFormatter MONTH_FMT = DateTimeFormatter.ofPattern("yyyy年M月");
 
     private final BirthdayMapper birthdayMapper;
 
     private final NotifyClient notifyClient;
 
-    public void addBirthday(String name, String type, String birthdayMd) {
-        TBirthday birthday = new TBirthday();
-        birthday.setName(name);
-        birthday.setBirthdayType(type);
-        birthday.setBirthdayMd(birthdayMd);
+    private final DynamicConfigReader configReader;
 
-        boolean lunar = TYPE_LUNAR.equals(type);
-        int year = LocalDate.now().getYear();
-        SolarBirthdayCalculator.calculate(birthdayMd, lunar, year)
-                .ifPresentOrElse(
-                        birthday::setSolarBirthday,
-                        () -> log.warn("无法计算本年度生日，solarBirthday 先留空: name={}, birthdayMd={}",
-                                name, birthdayMd));
+    // ======================== 新增 ========================
+
+    /**
+     * @param name         姓名
+     * @param birthdayType 生日类型：S 阳历 / L 农历
+     * @param birthdayMd   生日月日，MMdd
+     */
+    public void add(String name, String birthdayType, String birthdayMd) {
+        checkMonthDay(birthdayType, birthdayMd);
+
+        TBirthday birthday = new TBirthday();
+        birthday.setName(name.trim());
+        birthday.setBirthdayType(birthdayType);
+        birthday.setBirthdayMd(birthdayMd);
+        // 计算下一次阳历生日（含今天）
+        birthday.setSolarBirthday(SolarBirthdayCalculator.nextBirthday(birthdayType, birthdayMd));
 
         birthdayMapper.insert(birthday);
     }
 
+    /**
+     * 注解只能校验格式，月日是否真实存在在这里补
+     */
+    private void checkMonthDay(String type, String md) {
+        int month = Integer.parseInt(md.substring(0, 2));
+        int day = Integer.parseInt(md.substring(2));
+
+        if (BirthdayConstants.LUNAR.equals(type)) {
+            // 农历每月最多 30 天
+            if (day > 30) {
+                throw new BizException(CommonErrorCode.BAD_REQUEST, "农历日期不能超过三十: " + md);
+            }
+        } else {
+            // 用闰年校验，保证 0229 合法，同时拦截 0230、0431 这类不存在的日期
+            if (!YearMonth.of(2000, month).isValidDay(day)) {
+                throw new BizException(CommonErrorCode.BAD_REQUEST, "阳历日期不存在: " + md);
+            }
+        }
+    }
+
+    // ======================== 刷新 ========================
+
+    /**
+     * 刷新生日：只处理 solar_birthday 已经过了的人，更新为下一次阳历生日。
+     * 还没过的（含今天）不动。
+     */
     @Transactional(rollbackFor = Exception.class)
     public void refreshThisYearBirthdays() {
-        int year = LocalDate.now().getYear();
+        LocalDate today = LocalDate.now();
 
-        List<TBirthday> birthdays = birthdayMapper.selectList(
-                Wrappers.<TBirthday>lambdaQuery().select(
-                        TBirthday::getId, TBirthday::getName, TBirthday::getBirthdayMd,
-                        TBirthday::getBirthdayType, TBirthday::getSolarBirthday));
-
-        List<TBirthday> toUpdate = new ArrayList<>();
-        int invalidCount = 0;
-        for (TBirthday birthday : birthdays) {
-            boolean lunar = TYPE_LUNAR.equals(birthday.getBirthdayType());
-            Optional<LocalDate> solar =
-                    SolarBirthdayCalculator.calculate(birthday.getBirthdayMd(), lunar, year);
-
-            if (solar.isEmpty()) {
-                invalidCount++;
-                log.warn("生日无法计算，跳过刷新: id={}, name={}, birthdayMd={}",
-                        birthday.getId(), birthday.getName(), birthday.getBirthdayMd());
-                continue;
-            }
-            if (Objects.equals(solar.get(), birthday.getSolarBirthday())) {
-                continue;
-            }
-            TBirthday patch = new TBirthday();
-            patch.setId(birthday.getId());
-            patch.setSolarBirthday(solar.get());
-            toUpdate.add(patch);
+        // 只查已过期（或从未计算过）的记录，只取计算需要的字段
+        List<TBirthday> expired = birthdayMapper.selectList(
+                new LambdaQueryWrapper<TBirthday>()
+                        .select(TBirthday::getId, TBirthday::getBirthdayType, TBirthday::getBirthdayMd)
+                        .isNull(TBirthday::getSolarBirthday)
+                        .or()
+                        .lt(TBirthday::getSolarBirthday, today));
+        if (expired.isEmpty()) {
+            log.info("没有需要刷新的生日");
+            return;
         }
 
-        if (!toUpdate.isEmpty()) {
-            birthdayMapper.batchUpdateSolarBirthday(toUpdate);
+        List<TBirthday> toUpdate = new ArrayList<>(expired.size());
+        for (TBirthday b : expired) {
+            try {
+                TBirthday upd = new TBirthday();
+                upd.setId(b.getId());
+                upd.setSolarBirthday(SolarBirthdayCalculator.nextBirthday(
+                        b.getBirthdayType(), b.getBirthdayMd(), today));
+                toUpdate.add(upd);
+            } catch (Exception e) {
+                // 单条数据异常不影响其他人
+                log.error("计算下一次生日失败, id={}, type={}, md={}",
+                        b.getId(), b.getBirthdayType(), b.getBirthdayMd(), e);
+            }
         }
-        log.info("刷新本年度生日完成, 年份={}, 总数={}, 更新={}, 无法计算={}",
-                year, birthdays.size(), toUpdate.size(), invalidCount);
+
+        // 分批更新，避免单条 SQL 过长
+        for (int i = 0; i < toUpdate.size(); i += BATCH_SIZE) {
+            birthdayMapper.batchUpdateSolarBirthday(
+                    toUpdate.subList(i, Math.min(i + BATCH_SIZE, toUpdate.size())));
+        }
+        log.info("刷新生日完成, 需刷新 {} 条, 成功 {} 条", expired.size(), toUpdate.size());
     }
+
+    // ======================== 推送 ========================
 
     /**
-     * 查询今天过生日的人员（只按平月 solar_birthday 判断）。
+     * 推送今天过生日的人
      */
-    private List<TBirthday> listTodayBirthdays() {
-        return birthdayMapper.selectList(
-                Wrappers.<TBirthday>lambdaQuery()
-                        .eq(TBirthday::getSolarBirthday, LocalDate.now()));
-    }
-
-    /**
-     * 查询下个月过生日的所有人员（只按平月判断），按生日日期升序。
-     */
-    private List<TBirthday> listNextMonthBirthdays() {
-        YearMonth nextMonth = YearMonth.now().plusMonths(1);
-
-        // 下个月仍在本年度内：直接按 solar_birthday 范围查询
-        if (nextMonth.getYear() == LocalDate.now().getYear()) {
-            return birthdayMapper.selectList(
-                    Wrappers.<TBirthday>lambdaQuery()
-                            .between(TBirthday::getSolarBirthday,
-                                    nextMonth.atDay(1), nextMonth.atEndOfMonth())
-                            .orderByAsc(TBirthday::getSolarBirthday));
-        }
-
-        // 12 月查下个月（明年 1 月）：库里存的是今年的日期，不能直接查，需按明年重新计算
-        int targetYear = nextMonth.getYear();
-        List<TBirthday> result = new ArrayList<>();
-        for (TBirthday birthday : birthdayMapper.selectList(null)) {
-            boolean lunar = TYPE_LUNAR.equals(birthday.getBirthdayType());
-            SolarBirthdayCalculator.calculate(birthday.getBirthdayMd(), lunar, targetYear)
-                    .filter(date -> YearMonth.from(date).equals(nextMonth))
-                    .ifPresent(date -> {
-                        birthday.setSolarBirthday(date);
-                        result.add(birthday);
-                    });
-        }
-        result.sort(Comparator.comparing(TBirthday::getSolarBirthday));
-        return result;
-    }
-
     public void pushToday() {
-        List<TBirthday> list = listTodayBirthdays();
+        LocalDate today = LocalDate.now();
+
+        List<TBirthday> list = birthdayMapper.selectList(
+                new LambdaQueryWrapper<TBirthday>().eq(TBirthday::getSolarBirthday, today));
         if (list.isEmpty()) {
-            log.info("今日无人过生日");
+            log.info("今天没有人过生日");
             return;
         }
 
-        sendBirthdayEmail("今日小寿星", "今天过生日的有：", list);
-        log.info("今日生日推送完成, 人数={}", list.size());
+        push("今日生日提醒 " + DATE_FMT.format(today),
+                "今天有 " + list.size() + " 位朋友过生日",
+                list,
+                b -> today);
     }
 
+    /**
+     * 推送下个月过生日的人
+     */
     public void pushNextMonth() {
-        List<TBirthday> list = listNextMonthBirthdays();
+        YearMonth next = YearMonth.now().plusMonths(1);
+
+        // solar_birthday 存的是"接下来的阳历生日"，落在下个月的就是下个月过生日的人
+        List<TBirthday> list = birthdayMapper.selectList(
+                new LambdaQueryWrapper<TBirthday>()
+                        .ge(TBirthday::getSolarBirthday, next.atDay(1))
+                        .le(TBirthday::getSolarBirthday, next.atEndOfMonth())
+                        .orderByAsc(TBirthday::getSolarBirthday));
         if (list.isEmpty()) {
-            log.info("下个月无人过生日");
+            log.info("{} 没有人过生日", next);
             return;
         }
-        sendBirthdayEmail("下月小寿星", "下个月过生日的有：", list);
-        log.info("下月生日推送完成, 人数={}", list.size());
+
+        push("下月生日提醒 " + MONTH_FMT.format(next),
+                "下个月（" + MONTH_FMT.format(next) + "）有 " + list.size() + " 位朋友过生日",
+                list,
+                TBirthday::getSolarBirthday);
     }
 
-    private void sendBirthdayEmail(String subject, String intro, List<TBirthday> list) {
-        EmailMessage message = new EmailMessage();
-        message.setToAddress("2429286356@qq.com");
-        message.setSubject(subject);
-        message.setHtmlBody(buildHtmlBody(intro, list));
-        message.setFromAlias("Momo生日小助手");
+    /**
+     * 拼装并发送邮件，今天和下个月两个推送共用
+     *
+     * @param subject 邮件主题
+     * @param title   正文标题
+     * @param list    要提醒的人
+     * @param dateOf  取这个人这次生日对应的阳历日期
+     */
+    private void push(String subject, String title, List<TBirthday> list, Function<TBirthday, LocalDate> dateOf) {
+        // 每次现取，Nacos 里改了收件人不用重启
+        String toAddress = configReader.getString(TO_ADDRESS_KEY);
+        if (!StringUtils.hasText(toAddress)) {
+            log.error("未配置收件人邮箱: {}", TO_ADDRESS_KEY);
+            return;
+        }
+
+        EmailMessage message = EmailMessage.builder()
+                .toAddress(toAddress)
+                .subject(subject)
+                .htmlBody(buildHtml(title, list, dateOf))
+                .fromAlias(FROM_ALIAS)
+                .build();
 
         notifyClient.sendEmail(message);
     }
 
-    private String buildHtmlBody(String intro, List<TBirthday> list) {
-        StringBuilder sb = new StringBuilder("<p>").append(intro).append("</p><ul>");
+    private String buildHtml(String title, List<TBirthday> list, Function<TBirthday, LocalDate> dateOf) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("<div style=\"font-family:sans-serif;\"><h3>").append(title).append("</h3><ul>");
         for (TBirthday b : list) {
-            sb.append("<li>")
-                    .append(HtmlUtils.htmlEscape(b.getName()))
-                    .append("：")
-                    .append(b.getSolarBirthday().format(DATE_FORMAT))
-                    .append("（").append(describeBirthday(b, false)).append("）");
-            // 农历生日：现算当年有没有闰月，有就补在后面，格式与前面一致
-            // 年份取平月阳历生日所在的年份，12 月推送明年 1 月时也是明年
-            if (TYPE_LUNAR.equals(b.getBirthdayType())) {
-                SolarBirthdayCalculator.calculateLeap(b.getBirthdayMd(), b.getSolarBirthday().getYear())
-                        .ifPresent(leapDate -> sb.append("，")
-                                .append(leapDate.format(DATE_FORMAT))
-                                .append("（").append(describeBirthday(b, true)).append("）"));
-            }
-            sb.append("</li>");
+            sb.append("<li>").append(buildLine(b, dateOf.apply(b))).append("</li>");
         }
-        return sb.append("</ul>").toString();
+        sb.append("</ul></div>");
+        return sb.toString();
     }
 
     /**
-     * 阳历："阳历8月20日"；农历："农历七月初八"；农历闰月："农历闰七月初八"。
+     * @param date 这个人这次生日对应的阳历日期
      */
-    private String describeBirthday(TBirthday birthday, boolean leap) {
-        int month = Integer.parseInt(birthday.getBirthdayMd().substring(0, 2));
-        int day = Integer.parseInt(birthday.getBirthdayMd().substring(2));
-        if (TYPE_LUNAR.equals(birthday.getBirthdayType())) {
-            return "农历" + (leap ? "闰" : "") + LUNAR_MONTHS[month] + LUNAR_DAYS[day];
-        }
-        return "阳历" + month + "月" + day + "日";
-    }
+    private String buildLine(TBirthday b, LocalDate date) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(HtmlUtils.htmlEscape(b.getName()))
+                .append("：").append(DATE_FMT.format(date));
 
+        if (BirthdayConstants.LUNAR.equals(b.getBirthdayType())) {
+            // 农历生日：括号里显示农历，如 冬月廿七
+            sb.append("（").append(SolarBirthdayCalculator.lunarText(date)).append("）");
+
+            // 本农历年有对应闰月：再跟一个括号，显示闰月生日的阳历日期
+            SolarBirthdayCalculator.LeapBirthday leap =
+                    SolarBirthdayCalculator.leapBirthday(date, b.getBirthdayMd());
+            if (leap != null) {
+                sb.append("（").append(leap.lunarText())
+                        .append("，阳历 ").append(DATE_FMT.format(leap.solarDate())).append("）");
+            }
+        }
+
+        return sb.toString();
+    }
 
 }

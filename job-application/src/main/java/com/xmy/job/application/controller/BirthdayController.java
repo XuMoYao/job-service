@@ -4,6 +4,7 @@ import com.xmy.framework.common.model.Response;
 import com.xmy.job.application.dto.BirthdayReq;
 
 import com.xmy.job.core.service.BirthdayService;
+import com.xmy.notify.api.dto.EmailMessage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -18,17 +19,25 @@ public class BirthdayController {
 
     @PostMapping("/add")
     public Response<Void> addBirthday(@RequestBody BirthdayReq req) {
-        birthdayService.addBirthday(req.getName(), req.getBirthdayType(), req.getBirthdayMD());
+        birthdayService.add(req.getName(), req.getBirthdayType(), req.getBirthdayMD());
         return Response.success();
     }
 
 
+    /**
+     * 每天凌晨 00:10 执行一次
+     * @return
+     */
     @PostMapping("/refreshThisYearBirthdays")
     public Response<Void> refreshThisYearBirthdays() {
         birthdayService.refreshThisYearBirthdays();
         return Response.success();
     }
 
+    /**
+     * 每天早上九点执行一次
+     * @return
+     */
     @PostMapping("/push/today")
     public Response<Void> pushToday() {
         birthdayService.pushToday();
@@ -36,7 +45,7 @@ public class BirthdayController {
     }
 
     /**
-     * 触发：推送下个月过生日的人员。建议每月最后几天或月底执行一次。
+     * 触发：每个月的27号 十点执行一次
      */
     @PostMapping("/push/nextMonth")
     public Response<Void> pushNextMonth() {

@@ -34,7 +34,7 @@ public class TBirthday {
     private String birthdayMd;
 
     /**
-     * 本年度阳历生日
+     * 下一个阳历生日
      */
     @TableField("solar_birthday")
     private LocalDate solarBirthday;

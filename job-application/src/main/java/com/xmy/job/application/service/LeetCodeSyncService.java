@@ -1,12 +1,12 @@
 package com.xmy.job.application.service;
 
+import com.xmy.framework.common.config.DynamicConfigReader;
 import com.xmy.framework.common.exception.BizException;
-import com.xmy.job.application.dto.leetcode.User;
-import com.xmy.job.core.code.JobErrorCode;
 import com.xmy.job.application.dto.leetcode.LeetCodeSubmission;
+import com.xmy.job.application.dto.leetcode.User;
 import com.xmy.job.application.script.ScriptExecutor;
 import com.xmy.job.application.script.ScriptResult;
-import com.xmy.job.core.service.DynamicConfigReader;
+import com.xmy.job.core.code.JobErrorCode;
 import com.xmy.job.core.tools.UnixTimeUtils;
 import com.xmy.notify.api.client.NotifyClient;
 import com.xmy.notify.api.dto.EmailMessage;
@@ -32,17 +32,23 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class LeetCodeSyncService {
 
-    /** userSlug 只允许字母、数字、下划线、连字符，防止传入奇怪的参数 */
+    /**
+     * userSlug 只允许字母、数字、下划线、连字符，防止传入奇怪的参数
+     */
     private static final Pattern SLUG_PATTERN = Pattern.compile("^[\\w-]{1,64}$");
 
-    /** 白名单中的脚本名（classpath scripts/ 下的文件名） */
+    /**
+     * 白名单中的脚本名（classpath scripts/ 下的文件名）
+     */
     private static final String SCRIPT_NAME = "leetcode_recent_ac.py";
 
     private final ScriptExecutor scriptExecutor;
 
     private final ObjectMapper objectMapper;
 
-    /** 简易入库：submissionId -> 提交记录（内存实现，后续可平滑替换为 DB 持久层） */
+    /**
+     * 简易入库：submissionId -> 提交记录（内存实现，后续可平滑替换为 DB 持久层）
+     */
     private final Map<String, LeetCodeSubmission> store = new ConcurrentHashMap<>();
 
     private final NotifyClient notifyClient;
@@ -114,7 +120,9 @@ public class LeetCodeSyncService {
         }
     }
 
-    /** 把脚本层信封的 code 映射为业务错误码 */
+    /**
+     * 把脚本层信封的 code 映射为业务错误码
+     */
     private JobErrorCode mapErrorCode(int scriptCode) {
         return switch (scriptCode) {
             case ScriptResult.CODE_TIMEOUT -> JobErrorCode.SCRIPT_TIMEOUT;

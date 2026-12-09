@@ -1,6 +1,7 @@
 package com.xmy.job.application.dto;
 
 import com.xmy.framework.common.validation.ValuePool;
+import com.xmy.job.core.code.BirthdayConstants;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import lombok.Data;
@@ -11,7 +12,7 @@ public class BirthdayReq {
     private String name;
 
     @NotBlank(message = "生日类型不能为空")
-    @ValuePool(value = "阳历:S,阴历:L", message = "生日类型枚举错误")
+    @ValuePool(value = BirthdayConstants.TYPE_POOL, message = "生日类型枚举错误")
     private String birthdayType;
 
     @NotBlank(message = "生日不能为空")

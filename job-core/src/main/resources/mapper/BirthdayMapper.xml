@@ -5,13 +5,13 @@
 
 
     <update id="batchUpdateSolarBirthday">
-    update t_birthday
-    set solar_birthday = case id
-        <foreach collection="list" item="item">
-            when #{item.id} then #{item.solarBirthday,jdbcType=DATE}
-        </foreach>
-        end
-    where id in
+    UPDATE t_birthday
+    SET solar_birthday = CASE id
+    <foreach collection="list" item="item">
+        WHEN #{item.id} THEN #{item.solarBirthday}
+    </foreach>
+    END
+    WHERE id IN
     <foreach collection="list" item="item" open="(" separator="," close=")">
         #{item.id}
     </foreach>

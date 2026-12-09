@@ -79,8 +79,4 @@ public class UnixTimeUtils {
     public static long toMillis(LocalDateTime dateTime, ZoneId zone) {
         return dateTime.atZone(zone).toInstant().toEpochMilli();
     }
-
-    public static void main(String[] args) {
-        System.out.println(fromSeconds(1791617328, ZONE_SHANGHAI));
-    }
 }
